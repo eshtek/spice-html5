@@ -30,20 +30,6 @@
         <title>Spice Javascript client</title>
         <link rel="stylesheet" type="text/css" href="spice.css" />
 
-        <!-- ES2015/ES6 modules polyfill -->
-        <script type="module">
-            window._spice_has_module_support = true;
-        </script>
-        <script>
-            window.addEventListener("load", function() {
-                if (window._spice_has_module_support) return;
-                var loader = document.createElement("script");
-                loader.src = "thirdparty/browser-es-module-loader/dist/" +
-                    "browser-es-module-loader.js";
-                document.head.appendChild(loader);
-            });
-        </script>
-
         <script type="module" crossorigin="anonymous">
             import * as SpiceHtml5 from './src/main.js';
 
