@@ -76,6 +76,15 @@ function SpiceMainConn()
     this.file_xfer_read_queue = [];
     this.ports = [];
     this.agent_caps = [0]
+
+    /* Capturing, so a page that stops the event further down does not
+       hide it from us. */
+    this.paste_listener = this.handle_browser_paste.bind(this);
+    document.addEventListener('paste', this.paste_listener, true);
+    this.blur_listener = () => { this.clipboard_stale = true; };
+    window.addEventListener('blur', this.blur_listener);
+    /* A session that ends on its own never calls cleanup(). */
+    this.ws.addEventListener('close', () => this.remove_clipboard_listeners());
 }
 
 SpiceMainConn.prototype = Object.create(SpiceConn.prototype);
@@ -578,10 +587,11 @@ SpiceMainConn.prototype.handle_clipboard_receive = function(agent_data)
     const received_clipboard = new Messages.SpiceMsgClipboardReceive(agent_data, this.agent_caps);
     if (received_clipboard.type === Constants.VD_AGENT_CLIPBOARD_UTF8_TEXT)
     {
+        const text = received_clipboard.get_text();
+        this.cache_clipboard(text);
         // write it to the browser clipboard
         if (navigator.clipboard && navigator.clipboard.writeText)
         {
-            const text = received_clipboard.get_text();
             navigator.clipboard.writeText(text).catch(err => {
                 console.warn("Failed to write to navigator clipboard:", err);
             });
@@ -597,17 +607,80 @@ SpiceMainConn.prototype.handle_clipboard_send = function()
 {
     DEBUG > 1 && console.log("sending clipboard data to agent");
 
-    // agent is requesting clipboard data, read it from browser clipboard and send it.
+    /* The guest asks when something in it pastes, and a browser may refuse
+       readText() then, or have no permission to offer for it. The text of
+       the last paste into this page needs no permission, and is current
+       until the window loses focus: only then can another application
+       have changed the clipboard. After that prefer a direct read, where
+       the browser allows one, and the cached text where it does not. */
+    if (this.clipboard_cache !== undefined && ! this.clipboard_stale)
+    {
+        this.send_clipboard_text(this.clipboard_cache);
+        return;
+    }
+
     if (navigator.clipboard && navigator.clipboard.readText)
     {
         navigator.clipboard.readText().then(text => {
-            const type = Constants.VD_AGENT_CLIPBOARD_UTF8_TEXT;
-            const clipboard_msg = new Messages.SpiceMsgClipboardSend(type, text, this.agent_caps);
-            this.send_agent_message(Constants.VD_AGENT_CLIPBOARD, clipboard_msg);
+            this.send_clipboard_text(text);
         }).catch(err => {
-            console.log("Failed to read clipboard:", err);
+            if (this.clipboard_cache !== undefined)
+                this.send_clipboard_text(this.clipboard_cache);
+            else
+                console.log("Failed to read clipboard:", err);
         });
     }
+    else if (this.clipboard_cache !== undefined)
+        this.send_clipboard_text(this.clipboard_cache);
+}
+
+SpiceMainConn.prototype.send_clipboard_text = function(text)
+{
+    /* A read can resolve after the session has ended. */
+    if (! this.ws || this.ws.readyState !== WebSocket.OPEN)
+        return;
+
+    const type = Constants.VD_AGENT_CLIPBOARD_UTF8_TEXT;
+    const clipboard_msg = new Messages.SpiceMsgClipboardSend(type, text, this.agent_caps);
+    this.send_agent_message(Constants.VD_AGENT_CLIPBOARD, clipboard_msg);
+}
+
+SpiceMainConn.prototype.cache_clipboard = function(text)
+{
+    this.clipboard_cache = text;
+    this.clipboard_stale = false;
+}
+
+/* A paste event carries the clipboard's text with no permission involved.
+   Keep it and tell the guest the clipboard changed; the guest asks for it
+   through the normal path and is answered from the cache. Only a paste
+   made with the focus on this session's screen is meant for its guest.
+   The event's own target does not say: Firefox names the body for a
+   focused canvas. */
+SpiceMainConn.prototype.handle_browser_paste = function(e)
+{
+    const screen = document.getElementById(this.screen_id);
+    if (this.state !== "ready" || ! screen || ! screen.contains(document.activeElement))
+        return;
+
+    const text = e.clipboardData && e.clipboardData.getData('text/plain');
+    if (! text)
+        return;
+
+    this.cache_clipboard(text);
+    this.send_clipboard_grab();
+}
+
+SpiceMainConn.prototype.remove_clipboard_listeners = function()
+{
+    document.removeEventListener('paste', this.paste_listener, true);
+    window.removeEventListener('blur', this.blur_listener);
+}
+
+SpiceMainConn.prototype.cleanup = function()
+{
+    this.remove_clipboard_listeners();
+    SpiceConn.prototype.cleanup.call(this);
 }
 
 SpiceMainConn.prototype.send_clipboard_grab = function()
