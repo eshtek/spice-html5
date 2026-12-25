@@ -448,6 +448,10 @@ SpicePlaybackConn.prototype.cancel_idle_teardown = function()
     this.idle_timer = undefined;
 }
 
+/* The most audio left before a hole for a stopped element to be counted
+   as waiting at it, rather than stopped for some other reason. */
+var PARKED_SHORT_S = 0.5;
+
 /* A media element does not cross a hole in its buffer on its own: it
    plays to the edge and stops, readyState stuck at HAVE_CURRENT_DATA
    and seeking set, with plenty of audio waiting on the far side.
@@ -495,10 +499,20 @@ SpicePlaybackConn.prototype.skip_buffer_gap = function()
         return;
     }
 
+    /* Chromium stops a little short of the edge, 0.14s in one measurement,
+       and says so only through readyState: nothing after the current
+       position can be played. */
+    var parked = ! this.audio.seeking && ! this.audio.paused &&
+                 this.audio.readyState === HTMLMediaElement.HAVE_CURRENT_DATA;
+
     for (var i = 0; i < buffered.length; i++)
     {
         if (t >= buffered.start(i) - epsilon && t < buffered.end(i) - epsilon)
+        {
+            if (parked && buffered.end(i) - t < PARKED_SHORT_S)
+                continue;
             return;                     /* playable where we are */
+        }
         if (buffered.start(i) > t && (next === null || buffered.start(i) < next))
             next = buffered.start(i);
     }
