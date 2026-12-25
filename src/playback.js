@@ -646,7 +646,11 @@ function handle_source_open(e)
 {
     var p = this.spiceconn;
 
-    if (p.source_buffer)
+    /* sourceopen is asynchronous: the audio element this source fed can
+       be gone by now, or replaced, when the server has since named a mode
+       we do not play. A source buffer made for it then would belong to
+       nothing, and the next stream would write into it. */
+    if (p.media_source !== this || p.source_buffer)
         return;
 
     p.milestone("sourceopen");
@@ -733,6 +737,11 @@ function handle_append_buffer_done(e)
 {
     var p = this.spiceconn;
 
+    /* An append that finishes after teardown must not feed the queue of
+       the stream that came next. */
+    if (p.source_buffer !== this)
+        return;
+
     if (Utils.PLAYBACK_DEBUG > 1)
         playback_handle_event_debug.call(this, e);
 
@@ -775,6 +784,8 @@ function handle_append_buffer_done(e)
 function handle_sourcebuffer_error(e)
 {
     var p = this.spiceconn;
+    if (p.source_buffer !== this)
+        return;
     p.log_err('source_buffer error ' + e.message);
 }
 
