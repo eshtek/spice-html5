@@ -84,8 +84,10 @@ function SpiceConn(o)
         this.onsuccess = o.onsuccess;
     if (o.onagent !== undefined)
         this.onagent = o.onagent;
+    if (o.onstate !== undefined)
+        this.onstate = o.onstate;
 
-    this.state = "connecting";
+    this.set_state("connecting");
     this.ws.parent = this;
     this.wire_reader = new SpiceWireReader(this, this.process_inbound);
     this.messages_sent = 0;
@@ -100,7 +102,7 @@ function SpiceConn(o)
         ***********************************************************************/
         this.parent.send_hdr();
         this.parent.wire_reader.request(SpiceLinkHeader.prototype.buffer_size());
-        this.parent.state = "start";
+        this.parent.set_state("start");
     });
     this.ws.addEventListener('error', function(e) {
         if ('url' in e.target) {
@@ -109,6 +111,8 @@ function SpiceConn(o)
         this.parent.report_error(e);
     });
     this.ws.addEventListener('close', function(e) {
+        /* The block below reuses e for its Error; keep the socket's word. */
+        var closed = { code: e.code, reason: e.reason, clean: e.wasClean };
         DEBUG > 0 && console.log(">> WebSockets.onclose");
         DEBUG > 0 && console.log("id " + this.parent.connection_id +"; type " + this.parent.type);
         DEBUG > 0 && console.log(e);
@@ -127,6 +131,10 @@ function SpiceConn(o)
             this.parent.onerror(e);
             this.parent.log_err(e.toString());
         }
+        /* An error is already the last word on this channel; anything
+           else ends as closed, with the socket's own account of why. */
+        if (this.parent.state != "error")
+            this.parent.set_state("closed", closed);
     });
 
     if (this.ws.readyState == 2 || this.ws.readyState == 3)
@@ -253,7 +261,7 @@ SpiceConn.prototype =
             this.reply_hdr = new SpiceLinkHeader(mb);
             if (this.reply_hdr.magic != Constants.SPICE_MAGIC)
             {
-                this.state = "error";
+                this.set_state("error");
                 var e = new Error('Error: magic mismatch: ' + this.reply_hdr.magic);
                 this.report_error(e);
             }
@@ -261,7 +269,7 @@ SpiceConn.prototype =
             {
                 // FIXME - Determine major/minor version requirements
                 this.wire_reader.request(this.reply_hdr.size);
-                this.state = "link";
+                this.set_state("link");
             }
         }
 
@@ -271,14 +279,14 @@ SpiceConn.prototype =
              // FIXME - Screen the caps - require minihdr at least, right?
             if (this.reply_link.error)
             {
-                this.state = "error";
+                this.set_state("error");
                 var e = new Error('Error: reply link error ' + this.reply_link.error);
                 this.report_error(e);
             }
             else
             {
                 this.send_ticket(rsa_encrypt(this.reply_link.pub_key, this.password + String.fromCharCode(0)));
-                this.state = "ticket";
+                this.set_state("ticket");
                 this.wire_reader.request(SpiceLinkAuthReply.prototype.buffer_size());
             }
         }
@@ -299,7 +307,7 @@ SpiceConn.prototype =
                     DEBUG > 0 && console.log("Request display init");
                     this.send_msg(reply);
                 }
-                this.state = "ready";
+                this.set_state("ready");
                 this.wire_reader.request(SpiceMiniData.prototype.buffer_size());
                 if (this.timeout)
                 {
@@ -309,7 +317,7 @@ SpiceConn.prototype =
             }
             else
             {
-                this.state = "error";
+                this.set_state("error");
                 if (this.auth_reply.auth_code == Constants.SPICE_LINK_ERR_PERMISSION_DENIED)
                 {
                     var e = new Error("Permission denied.");
@@ -514,12 +522,40 @@ SpiceConn.prototype =
             this.onsuccess(m);
     },
 
+    /* Every state change on every channel reaches the application's
+       onstate, on the main connection, as { channel, name, id, state,
+       detail }: connecting, start, link, ticket, ready, error, closing,
+       closed.  The channel itself is the second argument. */
+    set_state: function(state, detail)
+    {
+        /* Error and closed are final: a stop() that follows either has
+           nothing left to close. */
+        if (this.state === state || this.state === "error" || this.state === "closed")
+            return;
+        this.state = state;
+        /* Delivered from a microtask, in order and ahead of any later
+           socket event. The first state is set inside the constructor,
+           before the application has the connection, and others in the
+           middle of a teardown, which a callback that calls stop() would
+           enter again. */
+        var conn = this;
+        var event = { channel: this.type, name: Constants.SPICE_CHANNEL_NAMES[this.type] || ("channel" + this.type),
+                      id: this.chan_id, state: state, detail: detail };
+        Promise.resolve().then(function()
+        {
+            var cb = conn.onstate !== undefined ? conn.onstate :
+                     (conn.parent !== undefined ? conn.parent.onstate : undefined);
+            if (cb !== undefined)
+                cb(event, conn);
+        }).catch(function(e) { conn.log_err("onstate threw: " + e); });
+    },
+
     cleanup: function()
     {
         /* Deliberate teardown: without this the ws close event arrives
            with a live state and reports "Unexpected close" through
            onerror. */
-        this.state = "closing";
+        this.set_state("closing");
         if (this.timeout)
         {
             window.clearTimeout(this.timeout);
@@ -542,7 +578,7 @@ SpiceConn.prototype =
            report so the socket dies even if report_error throws; the
            error state also keeps the close event from double-reporting. */
         this.cleanup();
-        this.state = "error";
+        this.set_state("error");
         this.report_error(e);
     },
 }

@@ -58,6 +58,11 @@ import { resize_helper, handle_resize } from './resize.js';
 **                                  to request a resize
 **          onsuccess   (optional)  If given, a function to be called when the
 **                                  session is successfully connected
+**          onstate     (optional)  If given, called on every channel state
+**                                  change with { channel, name, id, state,
+**                                  detail } and the channel: connecting,
+**                                  start, link, ticket, ready, error, closing,
+**                                  closed (detail: the socket's close code).
 **
 **  Throws error if there are troubles.  Requires a modern (by 2012 standards)
 **      browser, including WebSocket and WebSocket.binaryType == arraybuffer
@@ -339,7 +344,7 @@ SpiceMainConn.prototype.process_channel_message = function(msg)
 
 SpiceMainConn.prototype.stop = function(msg)
 {
-    this.state = "closing";
+    this.set_state("closing");
 
     if (this.inputs)
     {

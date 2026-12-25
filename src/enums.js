@@ -217,6 +217,19 @@ export var Constants = {
   SPICE_CHANNEL_USBREDIR              : 9,
   SPICE_CHANNEL_PORT                  : 10,
   SPICE_CHANNEL_WEBDAV                : 11,
+  SPICE_CHANNEL_NAMES : {
+    1: "main",
+    2: "display",
+    3: "inputs",
+    4: "cursor",
+    5: "playback",
+    6: "record",
+    7: "tunnel",
+    8: "smartcard",
+    9: "usbredir",
+    10: "port",
+    11: "webdav",
+  },
 
   SPICE_SURFACE_FLAGS_PRIMARY : (1 << 0),
 
