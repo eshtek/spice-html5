@@ -53,6 +53,41 @@ test.describe("onstate", () => {
     expect(closed?.detail?.code).toBeGreaterThan(0);
   });
 
+  test("an exception in the callback does not stop the handshake or the teardown", async ({ client, spice }) => {
+    await client.page.evaluate(() => {
+      const states = (window as unknown as { harness: { states: unknown[] } }).harness.states;
+      const push = states.push.bind(states);
+      states.push = (...s) => {
+        push(...s);
+        throw new Error("application bug");
+      };
+    });
+    await client.connectReady();
+    await client.disconnect();
+    await expect.poll(async () => (await spice.state()).connections.length).toBe(0);
+    expect(seq(await client.states(), "main").slice(-2)).toEqual(["closing", "closed"]);
+    expect(client.pageErrors).toEqual([]);
+  });
+
+  test("a callback that stops the session on a child's closing does not break the teardown", async ({ client, spice }) => {
+    await client.connectReady();
+    await spice.send("display", "surfaceCreate", { width: 320, height: 240 });
+    await expect(client.surface()).toBeVisible();
+    await client.page.evaluate(() => {
+      const h = (window as unknown as { harness: { states: { push: (s: { state: string }) => number }; sc: { stop: () => void } } }).harness;
+      const sc = h.sc;
+      const push = h.states.push.bind(h.states);
+      h.states.push = (s) => {
+        if (s.state === "closing") sc.stop();
+        return push(s);
+      };
+      sc.stop();
+    });
+    await expect.poll(async () => (await spice.state()).connections.length).toBe(0);
+    for (const name of ["main", "display", "inputs", "cursor"]) expect(seq(await client.states(), name).slice(-2)).toEqual(["closing", "closed"]);
+    expect(client.pageErrors).toEqual([]);
+  });
+
   test("a server-side close reports closed with the socket's code", async ({ client, spice }) => {
     await client.connectReady();
     await spice.run({ cmd: "close", channel: "display", code: 4001 });
@@ -69,6 +104,10 @@ test.describe("onstate", () => {
     await client.page.waitForTimeout(300);
     expect(seq(await client.states(), "main").slice(-1)).toEqual(["error"]);
     expect(await client.channelStates()).toMatchObject({ main: "error" });
+    /* As spice.html does from its onerror. */
+    await client.disconnect();
+    await client.page.waitForTimeout(200);
+    expect(seq(await client.states(), "main").slice(-1)).toEqual(["error"]);
   });
 });
 
@@ -126,6 +165,31 @@ test.describe("sync_lock_keys", () => {
     expect(keys(await spice.inbound("inputs", "*", before))).toEqual([
       ["key_down", 0x3a],
       ["key_up", 0xba],
+    ]);
+    /* The next key comes before the guest's report, and must not undo it. */
+    const next = await spice.mark();
+    await client.pressWithLocks("KeyA", 65, { CapsLock: true });
+    await spice.waitFor("inputs", "key_up", 2);
+    expect(keys(await spice.inbound("inputs", "*", next))).toEqual([
+      ["key_down", 0x1e],
+      ["key_up", 0x9e],
+    ]);
+  });
+
+  test("a report showing one of two synced locks does not send the other again", async ({ client, spice }) => {
+    await client.connectReady({ sync_lock_keys: true });
+    await spice.send("display", "surfaceCreate", { width: 320, height: 240 });
+    await expect(client.surface()).toBeVisible();
+    await client.pressWithLocks("KeyA", 65, { NumLock: true, CapsLock: true });
+    await spice.waitFor("inputs", "key_up", 3);
+    await spice.send("inputs", "keyModifiers", { modifiers: 2 });
+    await expect.poll(() => client.modifiers()).toHaveLength(2);
+    const next = await spice.mark();
+    await client.pressWithLocks("KeyB", 66, { NumLock: true, CapsLock: true });
+    await spice.waitFor("inputs", "key_up", 4);
+    expect(keys(await spice.inbound("inputs", "*", next))).toEqual([
+      ["key_down", 0x30],
+      ["key_up", 0xb0],
     ]);
   });
 

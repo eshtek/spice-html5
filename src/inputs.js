@@ -52,6 +52,7 @@ function SpiceInputsConn()
     this.mousey = undefined;
     this.buttons_state = 0;
     this.waiting_for_ack = 0;
+    this.lock_pending = {};
 
     /* Modifier tracking is module state; a page that tears down one
        connection and creates another must not inherit the previous
@@ -437,12 +438,17 @@ function sendCtrlAltDel(sc)
     }
 }
 
-/* The guest's lock-key state, as the server last reported it.  The
-   report also clears the pending marks of any sync presses, since the
-   guest has now said where it stands. */
+/* The guest's lock-key state, as the server last reported it.  A press
+   on its way stays pending until a report shows its effect: with two lock
+   keys in flight, the first report shows only one of them. */
 function report_modifiers(inputs)
 {
-    inputs.lock_pending = {};
+    for (var i = 0; i < LOCK_KEYS.length; i++)
+    {
+        var pending = inputs.lock_pending[LOCK_KEYS[i].name];
+        if (pending && pending.want === !!(inputs.keyboard_modifiers & LOCK_KEYS[i].flag))
+            delete inputs.lock_pending[LOCK_KEYS[i].name];
+    }
     var cb = inputs.parent !== undefined ? inputs.parent.onmodifiers : undefined;
     if (cb === undefined)
         return;
@@ -466,8 +472,9 @@ var LOCK_SYNC_SETTLE_MS = 2000;
 /* Before a keystroke goes to the guest, bring the guest's lock keys
    into line with the browser's where the two are known to differ.
    Opt-in: a lock key set inside the guest by other means would
-   otherwise be undone at the next keystroke.  The lock keys
-   themselves are exempt, since pressing one toggles both sides. */
+   otherwise be undone at the next keystroke.  A lock key itself is
+   only noted: it toggles both sides, but the guest's report of that can
+   arrive after the next keystroke. */
 function sync_lock_keys(e, sc)
 {
     if (! sc || ! sc.sync_lock_keys || ! inputs_live(sc))
@@ -475,12 +482,22 @@ function sync_lock_keys(e, sc)
     var inputs = sc.inputs;
     if (inputs.keyboard_modifiers === undefined || typeof e.getModifierState != "function")
         return;
-    var i, lock;
-    for (i = 0; i < LOCK_KEYS.length; i++)
-        if (e.code === LOCK_KEYS[i].name)
-            return;
+    var i, lock, pending;
     var now = Date.now();
-    inputs.lock_pending = inputs.lock_pending || {};
+    for (i = 0; i < LOCK_KEYS.length; i++)
+    {
+        lock = LOCK_KEYS[i];
+        if (e.code !== lock.name)
+            continue;
+        if (! e.repeat)
+        {
+            pending = inputs.lock_pending[lock.name];
+            inputs.lock_pending[lock.name] = {
+                want: pending && pending.until > now ? ! pending.want : ! (inputs.keyboard_modifiers & lock.flag),
+                until: now + LOCK_SYNC_SETTLE_MS };
+        }
+        return;
+    }
     for (i = 0; i < LOCK_KEYS.length; i++)
     {
         lock = LOCK_KEYS[i];
@@ -496,11 +513,10 @@ function sync_lock_keys(e, sc)
             want = true;
         }
         var have = !!(inputs.keyboard_modifiers & lock.flag);
-        if (want === have || inputs.lock_pending[lock.name] > now)
+        pending = inputs.lock_pending[lock.name];
+        if (want === have || (pending && pending.until > now))
             continue;
-        inputs.lock_pending[lock.name] = now + LOCK_SYNC_SETTLE_MS;
-        /* Optimistic; the server's report will say for sure. */
-        inputs.keyboard_modifiers ^= lock.flag;
+        inputs.lock_pending[lock.name] = { want: want, until: now + LOCK_SYNC_SETTLE_MS };
         send_scancode(sc, lock.code, true);
         window.setTimeout(release_lock_key, KEY_HOLD_MS, sc, lock.code);
     }

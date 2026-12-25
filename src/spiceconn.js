@@ -602,44 +602,26 @@ SpiceConn.prototype =
        closed.  The channel itself is the second argument. */
     set_state: function(state, detail)
     {
-        if (this.state === state)
+        /* Error and closed are final: a stop() that follows either has
+           nothing left to close. */
+        if (this.state === state || this.state === "error" || this.state === "closed")
             return;
         this.state = state;
+        /* Delivered from a microtask, in order and ahead of any later
+           socket event. The first state is set inside the constructor,
+           before the application has the connection, and others in the
+           middle of a teardown, which a callback that calls stop() would
+           enter again. */
+        var conn = this;
         var event = { channel: this.type, name: Constants.SPICE_CHANNEL_NAMES[this.type] || ("channel" + this.type),
                       id: this.chan_id, state: state, detail: detail };
-        /* The first state is set inside the constructor, before `new`
-           has returned, and an application's callback may reach for the
-           connection through the variable it is still assigning. States
-           set before the constructor's task ends are delivered once it
-           has, in order, and still ahead of any socket event, which is a
-           task of its own. */
-        if (! this.states_flow)
+        Promise.resolve().then(function()
         {
-            if (! this.pending_states)
-            {
-                this.pending_states = [];
-                var conn = this;
-                Promise.resolve().then(function()
-                {
-                    conn.states_flow = true;
-                    var pending = conn.pending_states;
-                    conn.pending_states = undefined;
-                    for (var i = 0; i < pending.length; i++)
-                        conn.emit_state(pending[i]);
-                });
-            }
-            this.pending_states.push(event);
-            return;
-        }
-        this.emit_state(event);
-    },
-
-    emit_state: function(event)
-    {
-        var cb = this.onstate !== undefined ? this.onstate :
-                 (this.parent !== undefined ? this.parent.onstate : undefined);
-        if (cb !== undefined)
-            cb(event, this);
+            var cb = conn.onstate !== undefined ? conn.onstate :
+                     (conn.parent !== undefined ? conn.parent.onstate : undefined);
+            if (cb !== undefined)
+                cb(event, conn);
+        }).catch(function(e) { conn.log_err("onstate threw: " + e); });
     },
 
     cleanup: function()
