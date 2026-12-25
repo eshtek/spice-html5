@@ -152,7 +152,7 @@ test.describe("file transfer", () => {
       /* What a file deleted after it was picked does to the reader. */
       class Failing extends FileReader {
         readAsArrayBuffer() {
-          setTimeout(() => this.onerror?.(new ProgressEvent("error")));
+          setTimeout(() => this.onerror?.(new ProgressEvent("error") as ProgressEvent<FileReader>));
         }
       }
       (window as unknown as { FileReader: typeof FileReader }).FileReader = Failing;
