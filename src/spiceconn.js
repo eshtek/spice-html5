@@ -86,6 +86,10 @@ function SpiceConn(o)
         this.onagent = o.onagent;
     if (o.onstate !== undefined)
         this.onstate = o.onstate;
+    if (o.onmodifiers !== undefined)
+        this.onmodifiers = o.onmodifiers;
+    if (o.sync_lock_keys !== undefined)
+        this.sync_lock_keys = o.sync_lock_keys;
 
     this.set_state("connecting");
     this.ws.parent = this;

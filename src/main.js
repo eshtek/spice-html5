@@ -63,6 +63,15 @@ import { resize_helper, handle_resize } from './resize.js';
 **                                  detail } and the channel: connecting,
 **                                  start, link, ticket, ready, error, closing,
 **                                  closed (detail: the socket's close code).
+**          onmodifiers (optional)  If given, called with the guest's lock-key
+**                                  state { scroll_lock, num_lock, caps_lock,
+**                                  raw } whenever the server reports it.
+**          sync_lock_keys (optional)  If true, a keystroke whose Num, Caps
+**                                  or Scroll Lock state differs from the
+**                                  guest's is preceded by a press of that
+**                                  lock key, so both sides agree.  On an
+**                                  Apple keyboard, which has no Num Lock,
+**                                  a keypad key turns the guest's on.
 **
 **  Throws error if there are troubles.  Requires a modern (by 2012 standards)
 **      browser, including WebSocket and WebSocket.binaryType == arraybuffer
