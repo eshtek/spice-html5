@@ -386,6 +386,11 @@ function pointer_release(sc, button)
     send_release(sc, button, sc.inputs.buttons_state & ~button_mask(button));
 }
 
+function is_paste_key(e)
+{
+    return e.code === "KeyV" && (e.ctrlKey || e.metaKey) && ! e.altKey;
+}
+
 function handle_keydown(e)
 {
     var key = new Messages.SpiceMsgcKeyDown(e)
@@ -396,7 +401,10 @@ function handle_keydown(e)
     if (this.sc && this.sc.inputs && this.sc.inputs.state === "ready")
         this.sc.inputs.send_msg(msg);
 
-    e.preventDefault();
+    /* The browser fires its paste event, which carries the clipboard to the
+       guest (see handle_browser_paste), only if this key is left to it. */
+    if (! is_paste_key(e))
+        e.preventDefault();
 }
 
 function handle_keyup(e)

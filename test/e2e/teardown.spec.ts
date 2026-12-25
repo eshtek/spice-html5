@@ -39,10 +39,7 @@ test("sessions the library ends on its own do not keep their paste listener", as
   /* Three rejected attempts, none followed by stop(): the way a page that
      re-prompts for a password behaves. */
   for (let i = 0; i < 3; i++) await expect(client.connect({ password: "wrong" })).rejects.toThrow(/Permission denied/);
-  await expect.poll(() => client.counters().then((c) => c.pasteListeners)).toBeLessThanOrEqual(3);
-  /* Dead sessions drop their listener on the first paste they see. */
-  await client.page.evaluate(() => document.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true })));
-  expect((await client.counters()).pasteListeners).toBe(0);
+  await expect.poll(() => client.counters().then((c) => c.pasteListeners)).toBe(0);
   /* A connect timeout is a library-initiated teardown and must not wait for a paste. */
   await spice.reset({ authDelayMs: 40_000 });
   await client.page.evaluate(() => {

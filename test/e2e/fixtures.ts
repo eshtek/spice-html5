@@ -126,8 +126,9 @@ export const COUNTER_SCRIPT = `
   c.startQueueSampler = () => { c.queueMax = 0; c.queueSamples = 0; c.queueSum = 0; if (sampler) clearInterval(sampler); sampler = setInterval(() => { const sc = window.spice_connection; const n = sc && sc.display && sc.display.ops ? sc.display.ops.length : 0; c.queueSamples++; c.queueSum += n; if (n > c.queueMax) c.queueMax = n; }, 4); };
   c.stopQueueSampler = () => { if (sampler) clearInterval(sampler); sampler = null; };
   const addL = document.addEventListener.bind(document), removeL = document.removeEventListener.bind(document);
-  document.addEventListener = (t, fn, o) => { if (t === 'paste') c.pasteListeners++; return addL(t, fn, o); };
-  document.removeEventListener = (t, fn, o) => { if (t === 'paste') c.pasteListeners--; return removeL(t, fn, o); };
+  const pasteFns = new Set();
+  document.addEventListener = (t, fn, o) => { if (t === 'paste') c.pasteListeners = pasteFns.add(fn).size; return addL(t, fn, o); };
+  document.removeEventListener = (t, fn, o) => { if (t === 'paste') { pasteFns.delete(fn); c.pasteListeners = pasteFns.size; } return removeL(t, fn, o); };
   const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
   URL.createObjectURL = (b) => { c.objectUrlsCreated++; return create(b); };
   URL.revokeObjectURL = (u) => { c.objectUrlsRevoked++; return revoke(u); };
