@@ -60,6 +60,29 @@ test("Meta uses the real extended scancode with the break bit in the high byte",
   ]);
 });
 
+test("letting go of Meta lets go of the keys pressed under it, whose keyup macOS withholds", async ({ client, spice }) => {
+  const before = await spice.mark();
+  await client.page.evaluate(() => {
+    const c = document.querySelector("#spice-screen canvas")!;
+    const fire = (type: string, code: string, keyCode: number, metaKey: boolean) => c.dispatchEvent(new KeyboardEvent(type, { code, keyCode, metaKey, bubbles: true, cancelable: true }));
+    fire("keydown", "MetaLeft", 91, true);
+    fire("keydown", "KeyV", 86, true);
+    fire("keydown", "KeyC", 67, true);
+    fire("keyup", "KeyC", 67, true);
+    fire("keyup", "MetaLeft", 91, false);
+  });
+  await spice.waitFor("inputs", "key_up", 3);
+  const keys = (await spice.inbound("inputs", "*", before)).filter((r) => r.name.startsWith("key_"));
+  expect(codes(keys)).toEqual([
+    ["key_down", 0x5be0],
+    ["key_down", 0x2f],
+    ["key_down", 0x2e],
+    ["key_up", 0xae],
+    ["key_up", 0xaf],
+    ["key_up", 0xdbe0],
+  ]);
+});
+
 test("sendCtrlAltDel presses and releases the whole chord", async ({ client, spice }) => {
   const before = await spice.mark();
   await client.sendCtrlAltDel();

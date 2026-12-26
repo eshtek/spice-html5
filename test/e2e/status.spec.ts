@@ -193,6 +193,24 @@ test.describe("sync_lock_keys", () => {
     ]);
   });
 
+  test("a guest that never reports the lock key gets one press, until a report says where it stands", async ({ client, spice }) => {
+    await client.connectReady({ sync_lock_keys: true });
+    await spice.send("display", "surfaceCreate", { width: 320, height: 240 });
+    await expect(client.surface()).toBeVisible();
+    const presses = async () => keys(await spice.inbound("inputs", "key_down")).filter(([, code]) => code === 0x3a).length;
+    const type = () => client.pressWithLocks("KeyA", 65, { CapsLock: true });
+    await type();
+    await expect.poll(presses).toBe(1);
+    await client.page.waitForTimeout(2100);
+    await type();
+    await spice.waitFor("inputs", "key_up", 3);
+    expect(await presses()).toBe(1);
+    await spice.send("inputs", "keyModifiers", { modifiers: 2 });
+    await expect.poll(() => client.modifiers()).toHaveLength(2);
+    await client.pressWithLocks("KeyA", 65, { CapsLock: true, NumLock: true });
+    await expect.poll(presses).toBe(2);
+  });
+
   test("an Apple keyboard, which has no Num Lock, turns the guest's on at the first keypad key", async ({ client, spice }) => {
     await client.connectReady({ sync_lock_keys: true });
     await client.setPlatform("MacIntel");

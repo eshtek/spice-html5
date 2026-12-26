@@ -53,6 +53,7 @@ function SpiceInputsConn()
     this.buttons_state = 0;
     this.waiting_for_ack = 0;
     this.lock_pending = {};
+    this.meta_held = {};
 
     /* Modifier tracking is module state; a page that tears down one
        connection and creates another must not inherit the previous
@@ -386,9 +387,12 @@ function pointer_release(sc, button)
     send_release(sc, button, sc.inputs.buttons_state & ~button_mask(button));
 }
 
+/* The shortcut goes by the letter the layout gives the key.  Under a
+   layout with no Latin letters it goes by the key's position. */
 function is_paste_key(e)
 {
-    return e.code === "KeyV" && (e.ctrlKey || e.metaKey) && ! e.altKey;
+    var is_v = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() === "v" : e.code === "KeyV";
+    return is_v && (e.ctrlKey || e.metaKey) && ! e.altKey;
 }
 
 function handle_keydown(e)
@@ -397,6 +401,8 @@ function handle_keydown(e)
     var msg = new Messages.SpiceMiniData();
     check_and_update_modifiers(e, key.code, this.sc);
     sync_lock_keys(e, this.sc);
+    if (e.metaKey && ! is_meta_key(e) && inputs_live(this.sc))
+        this.sc.inputs.meta_held[e.code] = e;
     msg.build_msg(Constants.SPICE_MSGC_INPUTS_KEY_DOWN, key);
     if (this.sc && this.sc.inputs && this.sc.inputs.state === "ready")
         this.sc.inputs.send_msg(msg);
@@ -407,8 +413,33 @@ function handle_keydown(e)
         e.preventDefault();
 }
 
+function is_meta_key(e)
+{
+    return e.code === "MetaLeft" || e.code === "MetaRight";
+}
+
+/* macOS browsers report no keyup for a key let go while Cmd is down, and
+   the guest would go on repeating it: Cmd going up lets go of them all. */
+function release_meta_held(sc)
+{
+    var held = sc.inputs.meta_held;
+    sc.inputs.meta_held = {};
+    for (var code in held)
+    {
+        var msg = new Messages.SpiceMiniData();
+        msg.build_msg(Constants.SPICE_MSGC_INPUTS_KEY_UP, new Messages.SpiceMsgcKeyUp(held[code]));
+        sc.inputs.send_msg(msg);
+    }
+}
+
 function handle_keyup(e)
 {
+    if (inputs_live(this.sc))
+    {
+        delete this.sc.inputs.meta_held[e.code];
+        if (is_meta_key(e))
+            release_meta_held(this.sc);
+    }
     var key = new Messages.SpiceMsgcKeyUp(e)
     var msg = new Messages.SpiceMiniData();
     check_and_update_modifiers(e, key.code, this.sc);
@@ -447,14 +478,16 @@ function sendCtrlAltDel(sc)
 }
 
 /* The guest's lock-key state, as the server last reported it.  A press
-   on its way stays pending until a report shows its effect: with two lock
-   keys in flight, the first report shows only one of them. */
+   on its way stays pending until a report shows its effect, or comes after
+   the time a press is given: with two lock keys in flight, the first
+   report shows only one of them. */
 function report_modifiers(inputs)
 {
     for (var i = 0; i < LOCK_KEYS.length; i++)
     {
         var pending = inputs.lock_pending[LOCK_KEYS[i].name];
-        if (pending && pending.want === !!(inputs.keyboard_modifiers & LOCK_KEYS[i].flag))
+        if (pending && (pending.until <= Date.now() ||
+                        pending.want === !!(inputs.keyboard_modifiers & LOCK_KEYS[i].flag)))
             delete inputs.lock_pending[LOCK_KEYS[i].name];
     }
     var cb = inputs.parent !== undefined ? inputs.parent.onmodifiers : undefined;
@@ -472,9 +505,8 @@ var LOCK_KEYS = [
     { name: "CapsLock", flag: Constants.SPICE_KEYBOARD_MODIFIER_FLAGS_CAPS_LOCK, code: KeyNames.KEY_CapsLock },
     { name: "ScrollLock", flag: Constants.SPICE_KEYBOARD_MODIFIER_FLAGS_SCROLL_LOCK, code: KeyNames.KEY_ScrollLock },
 ];
-/* How long a sync press waits for the server's report before another
-   is allowed: a guest that never reports gets one press per lock key
-   per burst of typing rather than one per keystroke. */
+/* How long a press of a lock key is given to show in the server's
+   report. */
 var LOCK_SYNC_SETTLE_MS = 2000;
 
 /* Before a keystroke goes to the guest, bring the guest's lock keys
@@ -522,9 +554,18 @@ function sync_lock_keys(e, sc)
         }
         var have = !!(inputs.keyboard_modifiers & lock.flag);
         pending = inputs.lock_pending[lock.name];
-        if (want === have || (pending && pending.until > now))
+        if (pending && pending.until > now)
             continue;
-        inputs.lock_pending[lock.name] = { want: want, until: now + LOCK_SYNC_SETTLE_MS };
+        if (want === have)
+        {
+            delete inputs.lock_pending[lock.name];
+            continue;
+        }
+        /* A guest that ignores the key, or uses it for something else,
+           never reports a change: it gets one press, not one after another. */
+        if (pending && pending.synced && pending.want === want)
+            continue;
+        inputs.lock_pending[lock.name] = { want: want, until: now + LOCK_SYNC_SETTLE_MS, synced: true };
         send_scancode(sc, lock.code, true);
         window.setTimeout(release_lock_key, KEY_HOLD_MS, sc, lock.code);
     }

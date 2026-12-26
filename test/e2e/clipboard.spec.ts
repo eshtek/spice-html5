@@ -80,6 +80,19 @@ test("ctrl-V on the console fires a real paste event, and the guest still gets t
   expect(await reads(client)).toBe(0);
 });
 
+test("the paste shortcut is left to the browser by letter, and by position without Latin letters", async ({ client }) => {
+  const left = (key: string, code: string) =>
+    client.page.evaluate(
+      ([key, code]) => document.querySelector("#spice-screen canvas")!.dispatchEvent(new KeyboardEvent("keydown", { key, code, ctrlKey: true, bubbles: true, cancelable: true })),
+      [key, code] as const,
+    );
+  expect(await left("v", "KeyV")).toBe(true);
+  expect(await left("V", "KeyV")).toBe(true);
+  expect(await left("v", "Period")).toBe(true); /* Dvorak */
+  expect(await left("k", "KeyV")).toBe(false); /* Dvorak */
+  expect(await left("\u043c", "KeyV")).toBe(true); /* Russian */
+});
+
 test("a second paste replaces the first, and an identical one is offered again", async ({ client, spice }) => {
   for (const value of ["one", "two", "two"]) {
     const since = await spice.mark();
